@@ -1,5 +1,5 @@
 const CACHE_NAME = 'aetheria-zero-v2';
-const PRECACHE_ASSETS = ["./assets/index-BlpLcmIk.css","./assets/index-BWF7Nh4P.js"];
+const PRECACHE_ASSETS = ["./assets/index-DubMhMmC.css","./assets/index-AL4Udncu.js"];
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', ...PRECACHE_ASSETS];
 
 self.addEventListener('install', (event) => {
