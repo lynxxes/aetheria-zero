@@ -176,7 +176,7 @@ export class MusicDirector {
       if (camera.y >= 11.5 && camera.y <= 18 && (camera.x <= 11 || camera.x >= 20.5)) {
         return 4; // Vending Lane Bustle
       }
-      const isTwilight = Math.floor(world.simTime / 180) % 2 === 1;
+      const isTwilight = world.timeOfDay >= 0.7 || world.timeOfDay < 0.22;
       return isTwilight ? 2 : 1; // Root Town Twilight / Root Town Morning
     }
 

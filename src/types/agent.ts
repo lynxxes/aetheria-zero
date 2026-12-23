@@ -31,6 +31,8 @@ export type AgentActivity =
   | 'dungeon_gathering'
   | 'in_dungeon'
   | 'boss_hunt'
+  | 'bounty_hunt'
+  | 'skirmish'
   | 'pioneering'
   | 'returning';
 
@@ -118,6 +120,12 @@ export interface Agent {
   affinity: Record<string, number>;
   mvpKills: number;
   hasRoyalCrown?: boolean;
+  namedRelicId?: string | null;
+  /** Hidden 1.5% rogue trait & crimson Outlaw bounty state */
+  isRogue?: boolean;
+  outlawFlag?: boolean;
+  offenses?: number;
+  targetOutlawId?: string | null;
 
   /** Cosmetic palette tint index (hair/accent variation) */
   tintIndex: number;

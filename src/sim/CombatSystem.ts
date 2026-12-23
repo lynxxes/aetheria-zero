@@ -8,6 +8,7 @@ import {
   removeItemFromInventory,
 } from './EconomySystem';
 import { advancePetCombatTick } from './EndgameSystem';
+import { ConflictSystem } from './ConflictSystem';
 import type { WorldState } from './WorldState';
 
 /**
@@ -225,11 +226,15 @@ export class CombatSystem {
     monster.respawnTimer = world.rng.range(10, 18);
 
     agent.targetMonsterId = null;
-    agent.gold += monster.goldReward;
+    const territoryBonus = ConflictSystem.hasGuildTerritoryBonus(world, agent);
+    const goldGain = territoryBonus
+      ? Math.round(monster.goldReward * 1.1)
+      : monster.goldReward;
+    agent.gold += goldGain;
     agent.xp += monster.xpReward;
 
-    // Master Item Table drops with exact spec rates
-    this.rollMasterItemDrops(world, agent, monster);
+    // Master Item Table drops with exact spec rates (+10% drop rate under Guild Banner)
+    this.rollMasterItemDrops(world, agent, monster, territoryBonus ? 1.1 : 1.0);
 
     this.checkLevelUp(world, agent);
 
@@ -245,11 +250,16 @@ export class CombatSystem {
     }
   }
 
-  private rollMasterItemDrops(world: WorldState, agent: Agent, monster: Monster): void {
+  private rollMasterItemDrops(
+    world: WorldState,
+    agent: Agent,
+    monster: Monster,
+    dropMult = 1.0,
+  ): void {
     // 1. Rare Relic Card roll (0.5% on Slime / Wolf -> Gold Loot Beam + Server Ticker + /!)
     let rareCard: ItemId | null = null;
-    if (monster.kind === 'slime' && world.rng.chance(0.005)) rareCard = 'slime_card';
-    else if (monster.kind === 'wolf' && world.rng.chance(0.005)) rareCard = 'wolf_card';
+    if (monster.kind === 'slime' && world.rng.chance(0.005 * dropMult)) rareCard = 'slime_card';
+    else if (monster.kind === 'wolf' && world.rng.chance(0.005 * dropMult)) rareCard = 'wolf_card';
 
     if (rareCard) {
       const def = MASTER_ITEMS[rareCard];
@@ -269,7 +279,7 @@ export class CombatSystem {
 
     // 1b. Water Temple open-world Lv.45+ aquatic loot drops
     const inWaterTemple = monster.x < -36 && monster.x > -60 && monster.y > 4 && monster.y < 28;
-    if (inWaterTemple && world.rng.chance(0.28)) {
+    if (inWaterTemple && world.rng.chance(0.28 * dropMult)) {
       const aquaticId: ItemId = world.rng.chance(0.22) ? 'trident_shard' : 'abyssal_pearl';
       const def = MASTER_ITEMS[aquaticId];
       addItemToInventory(agent, aquaticId, 1);
@@ -282,13 +292,13 @@ export class CombatSystem {
 
     // 2. Primary material drops per Master Item Table
     let droppedId: ItemId | null = null;
-    if (monster.kind === 'slime' && world.rng.chance(0.6)) droppedId = 'jelly';
-    else if ((monster.kind === 'wolf' || monster.kind === 'ice_wolf') && world.rng.chance(0.5)) droppedId = 'pelt';
-    else if (monster.kind === 'goblin' && world.rng.chance(0.55)) droppedId = 'iron_ore';
-    else if ((monster.kind === 'skeleton' || monster.kind === 'frost_golem') && world.rng.chance(0.45)) droppedId = 'bone';
+    if (monster.kind === 'slime' && world.rng.chance(0.6 * dropMult)) droppedId = 'jelly';
+    else if ((monster.kind === 'wolf' || monster.kind === 'ice_wolf') && world.rng.chance(0.5 * dropMult)) droppedId = 'pelt';
+    else if (monster.kind === 'goblin' && world.rng.chance(0.55 * dropMult)) droppedId = 'iron_ore';
+    else if ((monster.kind === 'skeleton' || monster.kind === 'frost_golem') && world.rng.chance(0.45 * dropMult)) droppedId = 'bone';
 
     // Rainforest Ziggurat exotic herb bonus drop
-    if (!droppedId && monster.x >= 32 && monster.y >= 32 && world.rng.chance(0.35)) {
+    if (!droppedId && monster.x >= 32 && monster.y >= 32 && world.rng.chance(0.35 * dropMult)) {
       droppedId = 'exotic_herb';
     }
 
@@ -331,6 +341,13 @@ export class CombatSystem {
           agent.x,
           agent.y,
           'level',
+        );
+      }
+      if (agent.level === 50 || agent.level === 99) {
+        world.notifyWatchlistMilestone(
+          agent.id,
+          agent.handle,
+          `Reached milestone Level ${agent.level}!`,
         );
       }
 

@@ -5,6 +5,7 @@ import type { PioneerExpansion } from '../world/PioneerExpansion';
 import { SOUTH_GATE_LAWN_BOUNDS, VENDING_LANE_TILES } from '../world/RootTownGen';
 import { tryEmitAgentChat } from './ChatGrammar';
 import type { CombatSystem } from './CombatSystem';
+import type { ConflictSystem } from './ConflictSystem';
 import {
   countSellableItems,
   EconomySystem,
@@ -14,30 +15,34 @@ import { advancePetCombatTick, type EndgameSystem } from './EndgameSystem';
 import type { WorldState } from './WorldState';
 
 /**
- * Staggered Utility AI Scheduler & Viewport-Aware Off-Screen Simulation (Phase 3).
+ * Staggered Utility AI Scheduler & Viewport-Aware Off-Screen Simulation (Expansion 1.1).
  *
  * - Each agent re-evaluates its Utility AI only once every 1.5–3.0 seconds.
  * - Off-screen agents run lightweight statistical ticks and are ALWAYS validated
  *   onto a walkable tile upon re-entering the active camera viewport.
  * - Integrates Chaos Gate gathering, MVP Boss convergence, Pioneer expansion,
- *   Desire Path traffic upgrades, Vending Lanes, Forge, Crafting, and Weddings.
+ *   Desire Path traffic upgrades, Vending Lanes, Forge, Crafting, Weddings,
+ *   Guild Skirmishes, and Outlaw Bounty Hunts.
  */
 export class AIScheduler {
   private readonly combat: CombatSystem;
   private readonly economy: EconomySystem;
   private readonly endgame: EndgameSystem;
   private readonly pioneer: PioneerExpansion;
+  private readonly conflict: ConflictSystem;
 
   constructor(
     combat: CombatSystem,
     economy: EconomySystem,
     endgame: EndgameSystem,
     pioneer: PioneerExpansion,
+    conflict: ConflictSystem,
   ) {
     this.combat = combat;
     this.economy = economy;
     this.endgame = endgame;
     this.pioneer = pioneer;
+    this.conflict = conflict;
   }
 
   update(world: WorldState, dt: number): void {
@@ -70,7 +75,9 @@ export class AIScheduler {
         a.activity === 'wedding' ||
         a.activity === 'dungeon_gathering' ||
         a.activity === 'boss_hunt' ||
-        a.activity === 'pioneering';
+        a.activity === 'pioneering' ||
+        a.activity === 'bounty_hunt' ||
+        a.activity === 'skirmish';
       const onScreen = mustSimulateSpatial || world.isInsideViewport(a.x, a.y, 6);
 
       if (!onScreen) {
@@ -144,9 +151,21 @@ export class AIScheduler {
     if (
       a.activity === 'wedding' ||
       a.activity === 'dungeon_gathering' ||
-      a.activity === 'pioneering'
+      a.activity === 'pioneering' ||
+      a.activity === 'skirmish'
     ) {
       return;
+    }
+
+    if (a.activity === 'bounty_hunt') {
+      const targetRogue = world.getAgentById(a.targetOutlawId ?? null);
+      if (!targetRogue || !targetRogue.online || !targetRogue.outlawFlag) {
+        a.targetOutlawId = null;
+        a.activity = 'wandering';
+        a.objectiveText = 'Bounty hunt ended';
+      } else {
+        return;
+      }
     }
 
     // Active MVP Boss convergence check
@@ -382,6 +401,25 @@ export class AIScheduler {
       a.stateTimer = Math.max(0, a.stateTimer - dt);
       this.updatePetTether(a, dt);
       return;
+    }
+
+    // Outlaw Bounty Hunting pursuit & duel
+    if (a.activity === 'bounty_hunt') {
+      const rogue = world.getAgentById(a.targetOutlawId ?? null);
+      if (!rogue || !rogue.online || !rogue.outlawFlag) {
+        a.targetOutlawId = null;
+        a.activity = 'wandering';
+      } else {
+        const dist = Math.hypot(rogue.x - a.x, rogue.y - a.y);
+        const strikeRange = a.agentClass === 'Mage' ? 2.5 : 1.35;
+        if (dist <= strikeRange) {
+          this.conflict.resolveBountyDuel(world, a, rogue);
+        } else {
+          this.moveAgentToward(world, a, rogue.x, rogue.y, dt);
+        }
+        this.updatePetTether(a, dt);
+        return;
+      }
     }
 
     // MVP Boss Convergence & Combat

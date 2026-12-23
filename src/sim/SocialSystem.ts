@@ -368,6 +368,16 @@ export class SocialSystem {
       WEDDING_ALTAR.y,
       'wedding',
     );
+    world.notifyWatchlistMilestone(
+      partnerA.id,
+      partnerA.handle,
+      `Married ${partnerB.handle} in Mac Anu Plaza!`,
+    );
+    world.notifyWatchlistMilestone(
+      partnerB.id,
+      partnerB.handle,
+      `Married ${partnerA.handle} in Mac Anu Plaza!`,
+    );
 
     // Invite nearby idle/wandering/sitting agents to walk over & celebrate with /lv
     const guests = world.agentHash.queryRadius(

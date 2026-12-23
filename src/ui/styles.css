@@ -935,9 +935,337 @@ body,
   background: rgba(9, 12, 22, 0.8);
 }
 
+/* =========================================================================
+ * EXPANSION 1.1: CLOCK TOGGLE, NAMED RELICS, OUTLAW & WATCHLIST TRAY
+ * ========================================================================= */
+
+.clock-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--accent-gold);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  cursor: pointer;
+  letter-spacing: 0.04em;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.clock-btn:hover {
+  border-color: var(--accent-gold);
+}
+
+.clock-btn.synced {
+  color: var(--accent-cyan);
+  border-color: rgba(56, 217, 245, 0.45);
+}
+
+.hud-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.telemetry-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.telemetry-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--border-dim);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  width: 22px;
+  height: 22px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.telemetry-star:hover:not(:disabled) {
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+}
+
+.telemetry-star.starred {
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+  background: rgba(245, 194, 66, 0.16);
+}
+
+.telemetry-star:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.telemetry-relic {
+  background: rgba(245, 194, 66, 0.1);
+  border-left: 2px solid var(--accent-gold);
+  padding: 6px 8px;
+}
+
+.relic-gold {
+  color: var(--accent-gold) !important;
+  font-weight: 700;
+}
+
+.telemetry-card.outlaw-card {
+  border-color: #ff3b30;
+  box-shadow: 0 8px 28px rgba(255, 59, 48, 0.28), 0 0 0 1px rgba(255, 59, 48, 0.25);
+}
+
+.outlaw,
+.telemetry-handle.outlaw {
+  color: #ff3b30 !important;
+}
+
+.legend-relic {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-gold);
+  margin-top: 3px;
+}
+
+.relic-history-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 5px 0 0;
+  border-top: 1px solid rgba(245, 194, 66, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+/* Watchlist Tray (Top-Right Collapsible) */
+.watchlist-tray {
+  position: absolute;
+  top: 52px;
+  right: 10px;
+  width: 248px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border-dim);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.58);
+  pointer-events: auto;
+  z-index: 12;
+  transition: right 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease;
+}
+
+.watchlist-tray:not(.collapsed) {
+  border-color: var(--accent-gold);
+}
+
+.watchlist-tray.telemetry-open {
+  right: 306px;
+}
+
+.watchlist-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: rgba(245, 194, 66, 0.08);
+  border: none;
+  color: var(--accent-gold);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+
+.watchlist-head:hover {
+  background: rgba(245, 194, 66, 0.15);
+}
+
+.wl-counts {
+  color: var(--text-muted);
+  font-size: 9px;
+  margin-left: auto;
+}
+
+.wl-caret {
+  color: var(--accent-cyan);
+}
+
+.watchlist-body {
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px 8px;
+  border-top: 1px solid var(--border-dim);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.wl-section-label {
+  font-size: 9px;
+  color: var(--text-muted);
+  letter-spacing: 0.07em;
+  margin-top: 2px;
+}
+
+.wl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wl-empty {
+  font-size: 9px;
+  color: var(--text-muted);
+  padding: 4px 6px;
+  border: 1px dashed #222d46;
+}
+
+.wl-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.wl-item-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: rgba(9, 13, 24, 0.85);
+  border: 1px solid #222d46;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 10px;
+  padding: 4px 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.wl-item-btn:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(22, 34, 58, 0.92);
+}
+
+.wl-name {
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.wl-lv {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 9px;
+}
+
+.wl-status {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.wl-status.status-green {
+  color: #7cc968;
+}
+
+.wl-status.status-gold {
+  color: var(--accent-gold);
+}
+
+.wl-status.status-cyan {
+  color: var(--accent-cyan);
+}
+
+.wl-status.status-red {
+  color: #ff6b7a;
+}
+
+.wl-status.status-muted {
+  color: var(--text-muted);
+}
+
+.wl-unpin {
+  background: rgba(9, 13, 24, 0.85);
+  border: 1px solid #222d46;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  width: 22px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wl-unpin:hover {
+  border-color: var(--accent-red);
+  color: #ff6b7a;
+}
+
+/* Watchlist Milestone Toasts (Bottom-Left, 4s quiet notification) */
+.watchlist-toast-stack {
+  position: absolute;
+  left: 12px;
+  bottom: 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 16;
+}
+
+.watchlist-toast {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: rgba(13, 17, 29, 0.94);
+  border: 1px solid var(--accent-gold);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.65), 0 0 10px rgba(245, 194, 66, 0.16);
+  padding: 7px 12px;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.watchlist-toast.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.wl-toast-star {
+  font-size: 15px;
+  color: var(--accent-gold);
+  line-height: 1;
+}
+
+.wl-toast-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.wl-toast-msg {
+  font-size: 10px;
+  color: var(--text-main);
+  margin-top: 1px;
+}
+
 @media (max-width: 720px) {
   .hide-mobile {
     display: none;
+  }
+  .watchlist-tray,
+  .watchlist-tray.telemetry-open {
+    right: 10px;
+    width: 210px;
   }
   .telemetry-card {
     width: calc(100vw - 20px);

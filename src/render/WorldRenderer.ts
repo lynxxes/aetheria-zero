@@ -6,7 +6,9 @@ import type {
   MvpBoss,
   RetiredLegend,
 } from '../types/endgame';
+import type { GuildBanner } from '../types/expansion';
 import type { WorldState } from '../sim/WorldState';
+import { AtmosphereRenderer, STATIC_CAMPFIRES } from './AtmosphereRenderer';
 import type { Camera } from './Camera';
 import type { SpriteAtlas } from './SpriteAtlas';
 
@@ -16,19 +18,22 @@ type DepthDrawable =
   | { kind: 'boss'; sortY: number; boss: MvpBoss }
   | { kind: 'tombstone'; sortY: number; tombstone: BossTombstone }
   | { kind: 'legend'; sortY: number; legend: RetiredLegend }
+  | { kind: 'banner'; sortY: number; banner: GuildBanner }
+  | { kind: 'campfire'; sortY: number; x: number; y: number }
   | { kind: 'anomaly'; sortY: number; anomaly: FrontierAnomaly }
   | { kind: 'agent'; sortY: number; agent: Agent }
   | { kind: 'pet'; sortY: number; agent: Agent };
 
 /**
  * 60 FPS strictly viewport-culled Canvas 2D renderer with Zoom-Level Detail (LOD),
- * 24x24 MVP Field Bosses, 16x16 Tombstones, Retired Legend statues,
- * silent Frontier Anomalies, Vending Signboards, and Town Chat bubbles.
+ * Day/Night AtmosphereRenderer lighting & weather, Guild Territory Banners,
+ * crimson Outlaw nameplates, 24x24 MVP Bosses, Tombstones, and Frontier Anomalies.
  */
 export class WorldRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly atlas: SpriteAtlas;
+  readonly atmosphere: AtmosphereRenderer;
   private dpr = 1;
 
   constructor(canvas: HTMLCanvasElement, atlas: SpriteAtlas) {
@@ -39,6 +44,7 @@ export class WorldRenderer {
     }
     this.ctx = ctx;
     this.atlas = atlas;
+    this.atmosphere = new AtmosphereRenderer(atlas);
     this.resize(window.innerWidth, window.innerHeight);
   }
 
@@ -51,7 +57,7 @@ export class WorldRenderer {
     this.ctx.imageSmoothingEnabled = false;
   }
 
-  render(world: WorldState, camera: Camera, elapsedSec: number): void {
+  render(world: WorldState, camera: Camera, dt: number, elapsedSec: number): void {
     const ctx = this.ctx;
     const w = camera.viewportWidth;
     const h = camera.viewportHeight;
@@ -185,6 +191,30 @@ export class WorldRenderer {
       }
     }
 
+    // Frontier Guild Territory Banners
+    for (const banner of world.guildBanners) {
+      if (
+        banner.tileX >= bounds.minX &&
+        banner.tileX <= bounds.maxX &&
+        banner.tileY >= bounds.minY &&
+        banner.tileY <= bounds.maxY
+      ) {
+        drawables.push({ kind: 'banner', sortY: banner.tileY + 0.5, banner });
+      }
+    }
+
+    // Active Campfires (South Gate Lawn + Frontier Outposts)
+    for (const cf of STATIC_CAMPFIRES) {
+      if (cf.x >= bounds.minX && cf.x <= bounds.maxX && cf.y >= bounds.minY && cf.y <= bounds.maxY) {
+        drawables.push({ kind: 'campfire', sortY: cf.y, x: cf.x, y: cf.y });
+      }
+    }
+    for (const op of world.outposts) {
+      if (op.centerX >= bounds.minX && op.centerX <= bounds.maxX && op.centerY >= bounds.minY && op.centerY <= bounds.maxY) {
+        drawables.push({ kind: 'campfire', sortY: op.centerY + 0.5, x: op.centerX + 0.5, y: op.centerY + 0.5 });
+      }
+    }
+
     // Clickable 16x16 MVP Boss Tombstones
     for (const tomb of world.tombstones) {
       if (
@@ -252,7 +282,13 @@ export class WorldRenderer {
       if (item.kind === 'building') {
         this.renderBuilding(ctx, item.building, offsetX, offsetY, pxPerTile);
       } else if (item.kind === 'legend') {
-        this.renderLegendStatue(ctx, item.legend, offsetX, offsetY, pxPerTile, lod);
+        this.renderLegendStatue(ctx, item.legend, item.legend.id === world.selectedLegendId, offsetX, offsetY, pxPerTile, lod);
+      } else if (item.kind === 'banner') {
+        this.renderGuildBanner(ctx, item.banner, offsetX, offsetY, pxPerTile, elapsedSec, lod);
+      } else if (item.kind === 'campfire') {
+        const sx = item.x * pxPerTile + offsetX;
+        const sy = item.y * pxPerTile + offsetY;
+        this.atlas.drawSprite(ctx, this.atlas.get('prop:campfire'), sx - pxPerTile * 0.5, sy - pxPerTile * 0.5, pxPerTile, pxPerTile);
       } else if (item.kind === 'tombstone') {
         this.renderTombstone(
           ctx,
@@ -286,7 +322,10 @@ export class WorldRenderer {
       }
     }
 
-    // 4. OVERLAY PASS
+    // 4. EXPANSION 1.1: DAY/NIGHT LIGHTING, ADDITIVE HALOS & BIOME WEATHER PARTICLES
+    this.atmosphere.render(ctx, world, camera, dt, elapsedSec);
+
+    // 5. OVERLAY PASS (Signboards, Loot Beams, Light Beams, Speech Bubbles, Damage Numbers)
     if (lod !== 'far') {
       this.renderVendingSignboards(ctx, world, offsetX, offsetY, pxPerTile, lod);
       this.renderLootBeams(ctx, world, offsetX, offsetY, pxPerTile, elapsedSec, lod);
@@ -425,6 +464,7 @@ export class WorldRenderer {
   private renderLegendStatue(
     ctx: CanvasRenderingContext2D,
     legend: RetiredLegend,
+    isSelected: boolean,
     offsetX: number,
     offsetY: number,
     pxPerTile: number,
@@ -434,14 +474,19 @@ export class WorldRenderer {
     const sy = (legend.tileY + 0.5) * pxPerTile + offsetY;
     const size = pxPerTile;
 
-    ctx.fillStyle = 'rgba(245, 194, 66, 0.22)';
-    ctx.fillRect(Math.round(sx - size * 0.45), Math.round(sy - size * 0.45), Math.round(size * 0.9), Math.round(size * 0.9));
+    ctx.fillStyle = isSelected ? 'rgba(255, 240, 138, 0.36)' : 'rgba(245, 194, 66, 0.22)';
+    ctx.fillRect(Math.round(sx - size * 0.48), Math.round(sy - size * 0.48), Math.round(size * 0.96), Math.round(size * 0.96));
+    if (isSelected) {
+      ctx.strokeStyle = '#fff08a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.round(sx - size * 0.54), Math.round(sy - size * 0.54), Math.round(size * 1.08), Math.round(size * 1.08));
+    }
 
     const rect = this.atlas.get('prop:legend_statue');
     this.atlas.drawSprite(ctx, rect, sx - size * 0.5, sy - size * 0.6, size, size);
 
     if (lod === 'close') {
-      const label = `★ ${legend.handle}`;
+      const label = legend.mountedRelicId ? `★ ${legend.handle} ◆` : `★ ${legend.handle}`;
       ctx.font = 'bold 9px "Courier New", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
@@ -450,6 +495,43 @@ export class WorldRenderer {
       ctx.fillRect(Math.round(sx - tw * 0.5 - 3), Math.round(sy + size * 0.42), Math.round(tw + 6), 12);
       ctx.fillStyle = '#fff08a';
       ctx.fillText(label, Math.round(sx), Math.round(sy + size * 0.44));
+    }
+  }
+
+  private renderGuildBanner(
+    ctx: CanvasRenderingContext2D,
+    banner: GuildBanner,
+    offsetX: number,
+    offsetY: number,
+    pxPerTile: number,
+    elapsedSec: number,
+    lod: 'close' | 'mid' | 'far',
+  ): void {
+    const sx = (banner.tileX + 0.5) * pxPerTile + offsetX;
+    const sy = (banner.tileY + 0.5) * pxPerTile + offsetY;
+    const size = pxPerTile;
+
+    if (banner.skirmish) {
+      const pulse = 0.5 + Math.sin(elapsedSec * 9) * 0.4;
+      ctx.strokeStyle = `rgba(255, 59, 48, ${pulse})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.round(sx - size * 0.9), Math.round(sy - size * 0.9), Math.round(size * 1.8), Math.round(size * 1.8));
+    }
+
+    this.atlas.drawSprite(ctx, this.atlas.get('prop:guild_banner'), sx - size * 0.5, sy - size * 0.6, size, size);
+
+    if (lod !== 'far') {
+      const label = banner.skirmish
+        ? `⚔ <${banner.guildName}> vs <${banner.skirmish.challengerGuild}>`
+        : `⚑ <${banner.guildName}> (+10%)`;
+      ctx.font = 'bold 9px "Courier New", ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(13, 17, 29, 0.88)';
+      ctx.fillRect(Math.round(sx - tw * 0.5 - 4), Math.round(sy - size * 0.72 - 12), Math.round(tw + 8), 12);
+      ctx.fillStyle = banner.skirmish ? '#ff6b7a' : banner.color;
+      ctx.fillText(label, Math.round(sx), Math.round(sy - size * 0.72 - 1));
     }
   }
 
@@ -800,17 +882,26 @@ export class WorldRenderer {
       this.atlas.drawSprite(ctx, emoteRect, ex, ey, eSize, eSize);
     }
 
-    if (isSelected || (lod === 'close' && pxPerTile >= 34)) {
-      const label = isSelected ? `${a.handle} · Lv.${a.level}` : a.handle;
+    const isOutlaw = Boolean(a.outlawFlag);
+    if (isSelected || isOutlaw || (lod === 'close' && pxPerTile >= 34)) {
+      const label = isOutlaw
+        ? `☠ ${a.handle} · Lv.${a.level}`
+        : isSelected
+          ? `${a.handle} · Lv.${a.level}`
+          : a.handle;
       ctx.font = 'bold 10px "Courier New", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       const tw = ctx.measureText(label).width;
       const lx = Math.round(sx - tw * 0.5 - 3);
       const ly = Math.round(sy + size * 0.54);
-      ctx.fillStyle = isSelected ? 'rgba(17, 36, 56, 0.92)' : 'rgba(13, 16, 27, 0.68)';
+      ctx.fillStyle = isOutlaw
+        ? 'rgba(54, 10, 12, 0.92)'
+        : isSelected
+          ? 'rgba(17, 36, 56, 0.92)'
+          : 'rgba(13, 16, 27, 0.68)';
       ctx.fillRect(lx, ly, Math.round(tw + 6), 13);
-      ctx.fillStyle = isSelected ? '#a6f6ff' : '#dce6f7';
+      ctx.fillStyle = isOutlaw ? '#FF3B30' : isSelected ? '#a6f6ff' : '#dce6f7';
       ctx.fillText(label, Math.round(sx), ly + 2);
     }
   }

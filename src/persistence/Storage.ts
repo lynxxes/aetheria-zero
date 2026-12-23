@@ -7,6 +7,12 @@ import type {
   RetiredLegend,
 } from '../types/endgame';
 import type { ServerEvent } from '../types/events';
+import type {
+  GuildBanner,
+  NamedRelic,
+  OutlawBounty,
+  WatcherWatchlist,
+} from '../types/expansion';
 import type { Building, TileDelta, ZoneLabel } from '../types/world';
 import type { WorldState } from '../sim/WorldState';
 
@@ -16,6 +22,8 @@ const STORE_NAME = 'snapshots';
 const META_KEY = 'meta';
 const SLOT_A = 'slot_a';
 const SLOT_B = 'slot_b';
+
+export const CURRENT_SCHEMA_VERSION = 2;
 
 type SlotName = typeof SLOT_A | typeof SLOT_B;
 
@@ -27,7 +35,7 @@ export interface ChronicleSnapshot {
 }
 
 export interface WorldSnapshot {
-  schemaVersion: 1;
+  schemaVersion: 2;
   savedAt: number;
   worldSeed: number;
   simTime: number;
@@ -44,6 +52,13 @@ export interface WorldSnapshot {
   totalGoldSunk: number;
   desirePathUpgrades: number;
   biomeEvolutionShifts: number;
+  // Expansion 1.1 (Schema v2) fields
+  relics: NamedRelic[];
+  bounties: OutlawBounty[];
+  guildBanners: GuildBanner[];
+  watchlist: WatcherWatchlist;
+  timeOfDay: number;
+  syncLocalClock?: boolean;
 }
 
 interface StoredSlotRecord {
@@ -57,6 +72,11 @@ interface SlotMetaRecord {
   activeSlot: SlotName;
   savedAt: number;
   byteLength: number;
+}
+
+export interface LoadSnapshotResult {
+  snapshot: WorldSnapshot;
+  migratedFromV1: boolean;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -117,9 +137,50 @@ async function decompressSlot(rec: StoredSlotRecord): Promise<string> {
   return new Response(stream).text();
 }
 
+/**
+ * Lossless v1 -> v2 Schema Migration.
+ * Preserves 100% of existing world state and backfills Expansion 1.1 fields.
+ */
+export function migrateSnapshot(raw: unknown): LoadSnapshotResult | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.agents)) return null;
+
+  const ver = obj.schemaVersion;
+  if (ver === 1) {
+    const migrated: WorldSnapshot = {
+      ...(obj as unknown as Omit<WorldSnapshot, 'schemaVersion' | 'relics' | 'bounties' | 'guildBanners' | 'watchlist' | 'timeOfDay'>),
+      schemaVersion: 2,
+      relics: [],
+      bounties: [],
+      guildBanners: [],
+      watchlist: { agents: [], coords: [] },
+      timeOfDay: 0.35,
+      syncLocalClock: false,
+    };
+    return { snapshot: migrated, migratedFromV1: true };
+  }
+
+  if (ver === 2) {
+    const snap = obj as unknown as WorldSnapshot;
+    snap.relics = Array.isArray(snap.relics) ? snap.relics : [];
+    snap.bounties = Array.isArray(snap.bounties) ? snap.bounties : [];
+    snap.guildBanners = Array.isArray(snap.guildBanners) ? snap.guildBanners : [];
+    snap.watchlist = snap.watchlist ?? { agents: [], coords: [] };
+    snap.watchlist.agents = Array.isArray(snap.watchlist.agents) ? snap.watchlist.agents.slice(0, 5) : [];
+    snap.watchlist.coords = Array.isArray(snap.watchlist.coords) ? snap.watchlist.coords.slice(0, 5) : [];
+    snap.timeOfDay = typeof snap.timeOfDay === 'number' && Number.isFinite(snap.timeOfDay)
+      ? ((snap.timeOfDay % 1) + 1) % 1
+      : 0.35;
+    return { snapshot: snap, migratedFromV1: false };
+  }
+
+  return null;
+}
+
 export function buildSnapshot(world: WorldState): WorldSnapshot {
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     savedAt: Date.now(),
     worldSeed: world.seed,
     simTime: world.simTime,
@@ -141,16 +202,18 @@ export function buildSnapshot(world: WorldState): WorldSnapshot {
     totalGoldSunk: world.totalGoldSunk,
     desirePathUpgrades: world.desirePathUpgrades,
     biomeEvolutionShifts: world.biomeEvolutionShifts,
+    relics: world.relics,
+    bounties: world.bounties,
+    guildBanners: world.guildBanners,
+    watchlist: {
+      agents: [...world.watchlist.agents].slice(0, 5),
+      coords: [...world.watchlist.coords].slice(0, 5),
+    },
+    timeOfDay: world.timeOfDay,
+    syncLocalClock: world.syncLocalClock,
   };
 }
 
-/**
- * Dual-Slot Atomic IndexedDB Write:
- * 1. Read `meta` to determine inactive slot (`slot_a` vs `slot_b`).
- * 2. Compress JSON via TextEncoder + native CompressionStream('gzip').
- * 3. Write compressed payload to the inactive slot.
- * 4. Read back and verify the inactive slot is intact before flipping `meta.activeSlot`.
- */
 export async function saveWorldSnapshot(world: WorldState): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
   try {
@@ -161,10 +224,8 @@ export async function saveWorldSnapshot(world: WorldState): Promise<void> {
       const meta = await idbGet<SlotMetaRecord>(db, META_KEY);
       const targetSlot: SlotName = meta?.activeSlot === SLOT_A ? SLOT_B : SLOT_A;
 
-      // Write inactive slot
       await idbPut(db, targetSlot, record);
 
-      // Verify inactive slot read-back before atomic meta flip
       const verified = await idbGet<StoredSlotRecord>(db, targetSlot);
       if (verified && verified.byteLength === record.byteLength && verified.savedAt === record.savedAt) {
         const nextMeta: SlotMetaRecord = {
@@ -182,22 +243,15 @@ export async function saveWorldSnapshot(world: WorldState): Promise<void> {
   }
 }
 
-async function tryParseSlot(db: IDBDatabase, slot: SlotName): Promise<WorldSnapshot | null> {
+async function tryParseSlot(db: IDBDatabase, slot: SlotName): Promise<LoadSnapshotResult | null> {
   const rec = await idbGet<StoredSlotRecord>(db, slot);
   if (!rec) return null;
   const json = await decompressSlot(rec);
-  const parsed = JSON.parse(json) as WorldSnapshot;
-  if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.agents)) {
-    return null;
-  }
-  return parsed;
+  const parsed = JSON.parse(json) as unknown;
+  return migrateSnapshot(parsed);
 }
 
-/**
- * Loads the latest valid WorldSnapshot from `meta.activeSlot`, falling back
- * to the alternate slot if the active slot fails integrity decompression.
- */
-export async function loadWorldSnapshot(): Promise<WorldSnapshot | null> {
+export async function loadWorldSnapshot(): Promise<LoadSnapshotResult | null> {
   if (typeof indexedDB === 'undefined') return null;
   try {
     const db = await openDb();
@@ -207,8 +261,8 @@ export async function loadWorldSnapshot(): Promise<WorldSnapshot | null> {
       const fallback: SlotName = primary === SLOT_A ? SLOT_B : SLOT_A;
 
       try {
-        const snap = await tryParseSlot(db, primary);
-        if (snap) return snap;
+        const res = await tryParseSlot(db, primary);
+        if (res) return res;
       } catch {
         // Fall through to backup slot
       }
@@ -226,19 +280,19 @@ export async function loadWorldSnapshot(): Promise<WorldSnapshot | null> {
   }
 }
 
-/**
- * Hydrates a fresh WorldState from a saved dual-slot snapshot and validates
- * all restored agents onto walkable tiles.
- */
 export function hydrateWorldFromSnapshot(
   world: WorldState,
   snap: WorldSnapshot,
+  migratedFromV1 = false,
 ): void {
   world.simTime = snap.simTime;
   world.weddingsCount = snap.weddingsCount ?? 0;
   world.totalGoldSunk = snap.totalGoldSunk ?? 0;
   world.desirePathUpgrades = snap.desirePathUpgrades ?? 0;
   world.biomeEvolutionShifts = snap.biomeEvolutionShifts ?? 0;
+  world.timeOfDay = snap.timeOfDay ?? 0.35;
+  world.syncLocalClock = Boolean(snap.syncLocalClock);
+  world.migratedFromV1 = migratedFromV1;
 
   world.chunks.applyTileDeltas(snap.tileDeltas ?? []);
   for (const b of snap.extraBuildings ?? []) {
@@ -268,6 +322,20 @@ export function hydrateWorldFromSnapshot(
   world.outposts.length = 0;
   world.outposts.push(...(snap.outposts ?? []));
 
+  world.relics.length = 0;
+  world.relics.push(...(snap.relics ?? []));
+
+  world.bounties.length = 0;
+  world.bounties.push(...(snap.bounties ?? []));
+
+  world.guildBanners.length = 0;
+  world.guildBanners.push(...(snap.guildBanners ?? []));
+
+  world.watchlist = {
+    agents: [...(snap.watchlist?.agents ?? [])].slice(0, 5),
+    coords: [...(snap.watchlist?.coords ?? [])].slice(0, 5),
+  };
+
   if (snap.zoneLabels && snap.zoneLabels.length > 0) {
     world.zoneLabels.length = 0;
     world.zoneLabels.push(...snap.zoneLabels);
@@ -288,12 +356,14 @@ export function hydrateWorldFromSnapshot(
         raw.activity === 'in_dungeon' ||
         raw.activity === 'dungeon_gathering' ||
         raw.activity === 'wedding' ||
-        raw.activity === 'vending'
+        raw.activity === 'vending' ||
+        raw.activity === 'skirmish'
           ? 'wandering'
           : raw.activity,
       dungeonId: null,
       targetMonsterId: null,
       targetVendorId: null,
+      targetOutlawId: null,
       wasOffScreen: false,
       nextAiAt: world.simTime + world.rng.range(0.5, 2.5),
       lastStatTickAt: world.simTime,
@@ -309,5 +379,14 @@ export function hydrateWorldFromSnapshot(
     a.targetX = a.x;
     a.targetY = a.y;
     world.agents.push(a);
+  }
+
+  // Ensure existing v1 saves get ~1.5% hidden rogue trait assigned cleanly if none exist yet
+  if (migratedFromV1 && !world.agents.some((a) => a.isRogue)) {
+    const grinders = world.agents.filter((a) => a.archetype === 'Grinder');
+    const count = Math.max(1, Math.round(grinders.length * 0.015));
+    for (let i = 0; i < count && i < grinders.length; i++) {
+      grinders[i].isRogue = true;
+    }
   }
 }

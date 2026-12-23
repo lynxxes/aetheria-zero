@@ -91,6 +91,7 @@ export interface RetiredLegend {
   tileX: number;
   tileY: number;
   epitaph: string;
+  mountedRelicId?: string | null;
 }
 
 export type AnomalyKind =

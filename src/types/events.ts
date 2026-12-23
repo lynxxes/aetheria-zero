@@ -60,6 +60,9 @@ export type ServerEventCategory =
   | 'mvp'
   | 'legacy'
   | 'pioneer'
+  | 'relic'
+  | 'skirmish'
+  | 'bounty'
   | 'social';
 
 export interface ServerEvent {

@@ -11,6 +11,11 @@ import { ROOT_SPAWN_POINTS } from '../world/RootTownGen';
 import { deriveStats, spawnFreshNovice } from './AgentFactory';
 import type { CombatSystem } from './CombatSystem';
 import { addItemToInventory } from './EconomySystem';
+import {
+  handleRelicSuccessionOnRetirement,
+  recordRelicBossSlay,
+  registerNamedRelic,
+} from './RelicSystem';
 import type { WorldState } from './WorldState';
 
 interface BossBlueprint {
@@ -393,12 +398,21 @@ export class EndgameSystem {
         boss.y,
         'loot',
       );
+      registerNamedRelic(
+        world,
+        slayer,
+        dropId,
+        def.name,
+        0,
+        `Dropped from Lv.${boss.level} MVP ${boss.name} by ${slayer.handle}`,
+      );
     }
 
     // Reward all participating hunters & release boss_hunt state
     for (const a of world.agents) {
       if (boss.attackerIds.includes(a.id)) {
         a.mvpKills++;
+        recordRelicBossSlay(world, a, boss.name);
         const xpGain = 220 + boss.level * 18;
         const goldGain = 140 + boss.level * 10;
         a.xp += xpGain;
@@ -474,6 +488,7 @@ export class EndgameSystem {
     };
 
     world.retiredLegends.push(legend);
+    handleRelicSuccessionOnRetirement(world, veteran, legend);
     world.vendingStalls.delete(veteran.id);
 
     // Remove retired veteran from active agent roster
@@ -488,6 +503,11 @@ export class EndgameSystem {
       slot.x + 0.5,
       slot.y + 0.5,
       'legacy',
+    );
+    world.notifyWatchlistMilestone(
+      veteran.id,
+      veteran.handle,
+      `Retired at Lv.99 as a Root Town ${form === 'statue' ? 'Memorial Statue' : 'Veteran Shopkeeper'}!`,
     );
 
     // Spawn a fresh Level 1 Novice at the Tavern to keep the economy moving

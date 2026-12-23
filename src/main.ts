@@ -15,6 +15,7 @@ import { populateInitialWorld, spawnFieldMonsters } from './sim/AgentFactory';
 import { AIScheduler } from './sim/AIScheduler';
 import { AnomalySystem } from './sim/AnomalySystem';
 import { CombatSystem } from './sim/CombatSystem';
+import { ConflictSystem } from './sim/ConflictSystem';
 import { DungeonSystem } from './sim/DungeonSystem';
 import { EconomySystem } from './sim/EconomySystem';
 import { EndgameSystem } from './sim/EndgameSystem';
@@ -24,6 +25,46 @@ import { WatcherHUD } from './ui/WatcherHUD';
 import { BiomeEvolution } from './world/BiomeEvolution';
 import { PioneerExpansion } from './world/PioneerExpansion';
 
+function clearSelections(world: WorldState): void {
+  world.selectedAgentId = null;
+  world.selectedTombstoneId = null;
+  world.selectedAnomalyId = null;
+  world.selectedLegendId = null;
+}
+
+function describeCoordLocation(world: WorldState, x: number, y: number): string {
+  // Check nearest named landmark or outpost first
+  for (const lm of world.chunks.landmarks) {
+    if (Math.hypot(lm.centerX - x, lm.centerY - y) <= 18) {
+      return lm.name;
+    }
+  }
+  for (const op of world.outposts) {
+    if (Math.hypot(op.centerX - x, op.centerY - y) <= 16) {
+      return op.name;
+    }
+  }
+  if (x >= 0 && x < 32 && y >= 0 && y < 32) {
+    if (y >= 24) return 'South Gate Lawn';
+    if (y >= 13 && y <= 16 && (x < 12 || x > 20)) return 'Vending Lane';
+    return 'Root Town Plaza';
+  }
+  const cx = Math.floor(x / 32);
+  const cy = Math.floor(y / 32);
+  const biome = world.chunks.getOrCreateChunk(cx, cy).biome;
+  const pretty: Record<string, string> = {
+    plains: 'Verdant Plains',
+    forest: 'Deep Forest',
+    rainforest: 'Emerald Rainforest',
+    snow: 'Snow Lands',
+    island: 'Sunlit Island',
+    ocean: 'Open Sea',
+    alpine: 'Iron Ridge',
+    ruins: 'Ancient Ruins',
+  };
+  return pretty[biome] ?? 'Frontier';
+}
+
 async function boot(): Promise<void> {
   const canvas = document.getElementById('world-canvas') as HTMLCanvasElement | null;
   const hudRoot = document.getElementById('hud-root') as HTMLElement | null;
@@ -31,7 +72,7 @@ async function boot(): Promise<void> {
     throw new Error('Missing #world-canvas or #hud-root mount elements');
   }
 
-  // 1. Procedural 8-bit Sprite Atlas (100% offline, pixel-matrix generated)
+  // 1. Procedural 8-bit Sprite Atlas (100% offline, pixel-matrix generated + pre-rendered 48x48 halos)
   const atlas = new SpriteAtlas();
 
   // 2. Simulation Systems
@@ -40,21 +81,26 @@ async function boot(): Promise<void> {
   const social = new SocialSystem();
   const dungeon = new DungeonSystem(combat);
   const endgame = new EndgameSystem(combat);
+  const conflict = new ConflictSystem();
   const biomeEvolution = new BiomeEvolution();
   const pioneer = new PioneerExpansion(biomeEvolution);
   const anomaly = new AnomalySystem();
-  const ai = new AIScheduler(combat, economy, endgame, pioneer);
+  const ai = new AIScheduler(combat, economy, endgame, pioneer, conflict);
 
-  // 3. Load Dual-Slot Atomic IndexedDB Snapshot & Run Δt Offline Catch-Up
-  const savedSnap = await loadWorldSnapshot();
-  const world = new WorldState(savedSnap?.worldSeed ?? 20020815);
+  // 3. Load Dual-Slot Atomic IndexedDB Snapshot (with lossless v1 -> v2 schema migration)
+  const loaded = await loadWorldSnapshot();
+  const world = new WorldState(loaded?.snapshot.worldSeed ?? 20020815);
   let offlineDigest = null;
 
-  if (savedSnap) {
-    hydrateWorldFromSnapshot(world, savedSnap);
+  if (loaded) {
+    hydrateWorldFromSnapshot(world, loaded.snapshot, loaded.migratedFromV1);
     spawnFieldMonsters(world);
-    const rawDeltaSec = (Date.now() - savedSnap.savedAt) / 1000;
+    const rawDeltaSec = (Date.now() - loaded.snapshot.savedAt) / 1000;
     offlineDigest = runOfflineCatchUp(world, pioneer, rawDeltaSec);
+    if (loaded.migratedFromV1) {
+      // Immediately persist the cleanly migrated Schema v2 snapshot
+      void saveWorldSnapshot(world);
+    }
   } else {
     populateInitialWorld(world, 150);
   }
@@ -68,7 +114,7 @@ async function boot(): Promise<void> {
   const synth = new ChiptuneSynth();
   const musicDirector = new MusicDirector(synth);
 
-  // 5. Camera & Strictly Culled 60 FPS Renderer
+  // 5. Camera & Strictly Culled 60 FPS Renderer (with Day/Night + Weather Atmosphere)
   const camera = new Camera();
   const renderer = new WorldRenderer(canvas, atlas);
 
@@ -87,8 +133,7 @@ async function boot(): Promise<void> {
           Math.hypot(an.x - tileX, an.y - tileY) <= hitRadius * 1.15,
       );
       if (wanderer) {
-        world.selectedAgentId = null;
-        world.selectedTombstoneId = null;
+        clearSelections(world);
         world.selectedAnomalyId = wanderer.id;
         return;
       }
@@ -98,15 +143,23 @@ async function boot(): Promise<void> {
         (t) => Math.hypot(t.x - tileX, t.y - tileY) <= hitRadius * 1.1,
       );
       if (tomb) {
-        world.selectedAgentId = null;
-        world.selectedAnomalyId = null;
+        clearSelections(world);
         world.selectedTombstoneId = tomb.id;
         return;
       }
 
-      // Priority 3: O(1) SpatialHash Click-to-Follow agent hit-testing
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
+      // Priority 3: Clickable Retired Legend Memorial Statue (inspectable mounted Named Relic)
+      const legend = world.retiredLegends.find(
+        (l) => Math.hypot(l.tileX + 0.5 - tileX, l.tileY + 0.5 - tileY) <= hitRadius * 1.15,
+      );
+      if (legend) {
+        clearSelections(world);
+        world.selectedLegendId = legend.id;
+        return;
+      }
+
+      // Priority 4: O(1) SpatialHash Click-to-Follow agent hit-testing
+      clearSelections(world);
       const hit = world.agentHash.findNearest(
         tileX,
         tileY,
@@ -117,17 +170,14 @@ async function boot(): Promise<void> {
     },
   });
 
-  // 6. Passive Watcher HUD (Chronicle Drawer, Market Ledger, Audio Toggle, Server Ticker)
+  // 6. Passive Watcher HUD (Watchlist, Clock Toggle, Chronicle Drawer, Market Ledger, Audio, Ticker)
   const hud = new WatcherHUD(hudRoot, atlas, {
     onCenterPlaza: () => {
-      world.selectedAgentId = null;
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
+      clearSelections(world);
       camera.glideTo(16, 16, 2.5);
     },
     onFollowRandom: () => {
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
+      clearSelections(world);
       const online = world.agents.filter(
         (a) => a.online && a.activity !== 'offline' && a.activity !== 'in_dungeon',
       );
@@ -138,29 +188,58 @@ async function boot(): Promise<void> {
     },
     onZoomIn: () => camera.adjustZoom(1.25),
     onZoomOut: () => camera.adjustZoom(1 / 1.25),
-    onClearFollow: () => {
-      world.selectedAgentId = null;
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
-    },
+    onClearFollow: () => clearSelections(world),
     onSelectTickerEvent: (ev, color) => {
-      world.selectedAgentId = null;
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
+      clearSelections(world);
       camera.glideTo(ev.tileX, ev.tileY, Math.max(2.4, camera.targetZoom));
       world.setEventHighlight(ev.tileX, ev.tileY, ev.text, color);
     },
     onToggleAudio: () => synth.toggleMute(),
+    onToggleClockSync: () => {
+      world.syncLocalClock = !world.syncLocalClock;
+      if (world.syncLocalClock) {
+        renderer.atmosphere.updateClock(world, 0);
+      }
+      void saveWorldSnapshot(world);
+      return world.syncLocalClock;
+    },
+    onPinCurrentView: () => {
+      if (world.watchlist.coords.length >= 5) return;
+      const x = Number(camera.x.toFixed(1));
+      const y = Number(camera.y.toFixed(1));
+      const label = describeCoordLocation(world, x, y);
+      world.watchlist.coords.push({
+        id: `pin-${Date.now()}-${world.watchlist.coords.length}`,
+        label,
+        x,
+        y,
+      });
+      void saveWorldSnapshot(world);
+    },
+    onToggleStarAgent: (agentId) => {
+      const idx = world.watchlist.agents.indexOf(agentId);
+      if (idx !== -1) {
+        world.watchlist.agents.splice(idx, 1);
+      } else if (world.watchlist.agents.length < 5) {
+        world.watchlist.agents.push(agentId);
+        hud.watchlist.setCollapsed(false);
+      }
+      void saveWorldSnapshot(world);
+    },
+    onUnpinCoord: (pinId) => {
+      const idx = world.watchlist.coords.findIndex((p) => p.id === pinId);
+      if (idx !== -1) {
+        world.watchlist.coords.splice(idx, 1);
+        void saveWorldSnapshot(world);
+      }
+    },
     onFocusAgent: (agentId) => {
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
+      clearSelections(world);
       world.selectedAgentId = agentId;
       if (camera.targetZoom < 2.4) camera.targetZoom = 2.6;
     },
     onGlideToCoords: (x, y, label) => {
-      world.selectedAgentId = null;
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
+      clearSelections(world);
       camera.glideTo(x, y, Math.max(2.5, camera.targetZoom));
       world.setEventHighlight(x, y, label, '#f5c242');
     },
@@ -194,20 +273,26 @@ async function boot(): Promise<void> {
       return;
     }
 
+    // Dev visual shortcut: Shift + N cycles Day -> Dusk -> Night -> Dawn for lighting verification
+    if (e.shiftKey && (e.key === 'N' || e.key === 'n')) {
+      e.preventDefault();
+      world.syncLocalClock = false;
+      const phases = [0.5, 0.76, 0.94, 0.24];
+      const next = phases.find((p) => p > world.timeOfDay + 0.04) ?? phases[0];
+      world.timeOfDay = next;
+      return;
+    }
+
     if (e.key === 'Escape') {
       if (hud.chronicle.isDigestOpen()) {
         hud.chronicle.closeOfflineDigest();
       } else if (hud.chronicle.isOpen()) {
         hud.chronicle.setOpen(false);
       } else {
-        world.selectedAgentId = null;
-        world.selectedTombstoneId = null;
-        world.selectedAnomalyId = null;
+        clearSelections(world);
       }
     } else if (e.key === '0' || e.key === 'Home') {
-      world.selectedAgentId = null;
-      world.selectedTombstoneId = null;
-      world.selectedAnomalyId = null;
+      clearSelections(world);
       camera.glideTo(16, 16, 2.5);
     } else if (e.key === '+' || e.key === '=') {
       camera.adjustZoom(1.2);
@@ -249,6 +334,7 @@ async function boot(): Promise<void> {
         social.update(world, dt);
         dungeon.update(world, dt);
         endgame.update(world, dt);
+        conflict.update(world, dt);
         pioneer.update(world, dt);
         biomeEvolution.update(world, dt);
         anomaly.update(world, dt);
@@ -263,6 +349,7 @@ async function boot(): Promise<void> {
         }
       },
       onRender: (dt, elapsedSec, fps) => {
+        renderer.atmosphere.updateClock(world, dt);
         const followTarget = world.getAgentById(world.selectedAgentId);
         const validFollow =
           followTarget &&
@@ -273,7 +360,7 @@ async function boot(): Promise<void> {
             : null;
         camera.update(dt, validFollow);
         musicDirector.update(world, camera, dt);
-        renderer.render(world, camera, elapsedSec);
+        renderer.render(world, camera, dt, elapsedSec);
         hud.update(world, camera, fps, elapsedSec);
       },
     },

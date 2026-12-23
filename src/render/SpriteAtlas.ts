@@ -31,6 +31,10 @@ export interface SpriteRect {
  */
 export class SpriteAtlas {
   readonly canvas: HTMLCanvasElement;
+  /** Pre-rendered 48x48 soft warm-amber light halo (Performance Rule: zero per-frame gradients) */
+  readonly haloWarm: HTMLCanvasElement;
+  /** Pre-rendered 48x48 soft cyan light halo */
+  readonly haloCyan: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly sprites = new Map<string, SpriteRect>();
 
@@ -50,7 +54,24 @@ export class SpriteAtlas {
     }
     this.ctx = ctx;
     this.ctx.imageSmoothingEnabled = false;
+    this.haloWarm = this.bakeLightHalo('255, 186, 92');
+    this.haloCyan = this.bakeLightHalo('64, 224, 255');
     this.buildAll();
+  }
+
+  private bakeLightHalo(rgb: string): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    c.width = 48;
+    c.height = 48;
+    const gctx = c.getContext('2d');
+    if (!gctx) return c;
+    const grad = gctx.createRadialGradient(24, 24, 2, 24, 24, 24);
+    grad.addColorStop(0, `rgba(${rgb}, 0.82)`);
+    grad.addColorStop(0.42, `rgba(${rgb}, 0.34)`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, 48, 48);
+    return c;
   }
 
   private allocate(w: number, h: number): SpriteRect {

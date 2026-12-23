@@ -20,6 +20,13 @@ import type {
   RetiredLegend,
 } from '../types/endgame';
 import type {
+  GuildBanner,
+  NamedRelic,
+  OutlawBounty,
+  WatcherWatchlist,
+  WatchlistToastEvent,
+} from '../types/expansion';
+import type {
   EventHighlight,
   FloatingNumber,
   LightBeamVfx,
@@ -153,9 +160,21 @@ export class WorldState {
   readonly anomalies: FrontierAnomaly[] = [];
   readonly offlineHistory: OfflineDigest[] = [];
   selectedAnomalyId: string | null = null;
+  selectedLegendId: string | null = null;
   pendingAnomalyRipple = false;
   desirePathUpgrades = 0;
   biomeEvolutionShifts = 0;
+
+  /** Expansion 1.1: Day/Night cycle, Named Relics, Bounties, Guild Banners & Watchlist */
+  timeOfDay = 0.35; // 0.0 Midnight -> 0.25 Dawn -> 0.5 Noon -> 0.75 Dusk
+  syncLocalClock = false;
+  migratedFromV1 = false;
+  readonly relics: NamedRelic[] = [];
+  readonly bounties: OutlawBounty[] = [];
+  readonly guildBanners: GuildBanner[] = [];
+  watchlist: WatcherWatchlist = { agents: [], coords: [] };
+  readonly pendingWatchlistToasts: WatchlistToastEvent[] = [];
+  private nextToastId = 1;
 
   readonly floatingNumbers: FloatingNumber[] = [];
   readonly lootBeams: LootBeam[] = [];
@@ -263,6 +282,26 @@ export class WorldState {
   triggerEmote(agent: Agent, emote: EmoteType): void {
     agent.emote = emote;
     agent.emoteTimer = EMOTE_DURATION;
+  }
+
+  getRelicById(id: string | null | undefined): NamedRelic | null {
+    if (!id) return null;
+    for (let i = 0; i < this.relics.length; i++) {
+      if (this.relics[i].id === id) return this.relics[i];
+    }
+    return null;
+  }
+
+  notifyWatchlistMilestone(agentId: string, handle: string, message: string): void {
+    if (!this.watchlist.agents.includes(agentId)) return;
+    this.pendingWatchlistToasts.push({
+      id: this.nextToastId++,
+      agentHandle: handle,
+      message,
+    });
+    if (this.pendingWatchlistToasts.length > 8) {
+      this.pendingWatchlistToasts.shift();
+    }
   }
 
   pushMemory(agent: Agent, text: string): void {

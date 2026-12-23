@@ -3,7 +3,7 @@ import { formatElapsedDuration } from '../persistence/OfflineSim';
 import type { WorldState } from '../sim/WorldState';
 import type { OfflineDigest } from '../types/endgame';
 
-type ChronicleTab = 'guilds' | 'merchants' | 'legends' | 'offline';
+type ChronicleTab = 'guilds' | 'merchants' | 'legends' | 'relics' | 'offline';
 
 export interface ChronicleActions {
   onFocusAgent: (agentId: string) => void;
@@ -14,7 +14,7 @@ export interface ChronicleActions {
 /**
  * Toggleable Server Chronicle Drawer + "While You Were Offline" Digest Modal.
  * Read-only Watcher archival console displaying Top Guilds, Richest Merchants,
- * Retired Legends, and Offline Catch-Up summaries.
+ * Retired Legends, Named Relics, and Offline Catch-Up summaries.
  */
 export class ChronicleDrawer {
   readonly element: HTMLElement;
@@ -47,6 +47,7 @@ export class ChronicleDrawer {
           <button class="chron-tab active" type="button" data-tab="guilds">TOP GUILDS</button>
           <button class="chron-tab" type="button" data-tab="merchants">RICHEST MERCHANTS</button>
           <button class="chron-tab" type="button" data-tab="legends">RETIRED LEGENDS</button>
+          <button class="chron-tab" type="button" data-tab="relics">RELICS</button>
           <button class="chron-tab" type="button" data-tab="offline">OFFLINE DIGEST</button>
         </nav>
         <div class="chronicle-body" data-chron="body"></div>
@@ -166,6 +167,8 @@ export class ChronicleDrawer {
       this.renderMerchantsTab(world);
     } else if (this.activeTab === 'legends') {
       this.renderLegendsTab(world);
+    } else if (this.activeTab === 'relics') {
+      this.renderRelicsTab(world);
     } else {
       this.renderOfflineTab(world, currentTrack);
     }
@@ -210,11 +213,28 @@ export class ChronicleDrawer {
       )
       .join('');
 
+    const bannersHtml =
+      world.guildBanners.length === 0
+        ? ''
+        : `<div class="offline-card">
+            <div class="offline-card-head">
+              <span>CLAIMED TERRITORY BANNERS (+10% LOCAL LOOT)</span>
+              <span class="cyan">${world.guildBanners.length} ACTIVE</span>
+            </div>
+            <ul>${world.guildBanners
+              .map(
+                (b) =>
+                  `<li>⚑ <strong class="violet">&lt;${escapeHtml(b.guildName)}&gt;</strong> holds <strong>${escapeHtml(b.locationName)}</strong> (${b.tileX}, ${b.tileY})${b.skirmish ? ` · <span class="outlaw">SKIRMISH vs &lt;${escapeHtml(b.skirmish.challengerGuild)}&gt;</span>` : ''}</li>`,
+              )
+              .join('')}</ul>
+          </div>`;
+
     this.bodyEl.innerHTML = `
       <table class="chron-table">
         <thead><tr><th>RANK</th><th>GUILD</th><th>MEMBERS</th><th>POWER</th><th>TREASURY</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
+      ${bannersHtml}
     `;
   }
 
@@ -235,12 +255,17 @@ export class ChronicleDrawer {
       const tr = document.createElement('tr');
       tr.className = 'chron-clickable';
       tr.title = `Lock Follow-Cam onto ${a.handle}`;
-      const gearLabel = a.gear.plus > 0 ? `+${a.gear.plus} ${a.gear.weapon}` : a.gear.weapon;
+      const relic = world.getRelicById(a.namedRelicId);
+      const gearLabel = relic
+        ? relic.title
+        : a.gear.plus > 0
+          ? `+${a.gear.plus} ${a.gear.weapon}`
+          : a.gear.weapon;
       tr.innerHTML = `
         <td class="muted">#${idx + 1}</td>
         <td><strong>${escapeHtml(a.handle)}</strong>${a.guildTag ? ` <span class="violet">&lt;${escapeHtml(a.guildTag)}&gt;</span>` : ''}</td>
         <td>Lv.${a.level} ${a.agentClass}</td>
-        <td class="muted">${escapeHtml(gearLabel)}</td>
+        <td class="${relic ? 'gold' : 'muted'}">${escapeHtml(gearLabel)}</td>
         <td class="gold"><strong>${a.gold.toLocaleString()}g</strong></td>
       `;
       tr.addEventListener('click', () => {
@@ -268,12 +293,14 @@ export class ChronicleDrawer {
     const list = document.createElement('div');
     list.className = 'legend-cards';
     for (const leg of world.retiredLegends) {
+      const mountedRelic = world.getRelicById(leg.mountedRelicId);
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'legend-card';
       card.innerHTML = `
         <div class="legend-name">★ ${escapeHtml(leg.handle)} ${leg.guildTag ? `<span class="violet">&lt;${escapeHtml(leg.guildTag)}&gt;</span>` : ''}</div>
         <div class="legend-meta">${escapeHtml(leg.epitaph)} · Form: ${leg.form.toUpperCase()}</div>
+        ${mountedRelic ? `<div class="legend-relic">◆ Enshrined Relic: ${escapeHtml(mountedRelic.title)}</div>` : ''}
         <div class="legend-coords">Click to glide to Root Town Memorial (${leg.tileX}, ${leg.tileY})</div>
       `;
       card.addEventListener('click', () => {
@@ -287,10 +314,74 @@ export class ChronicleDrawer {
     this.bodyEl.appendChild(list);
   }
 
+  private renderRelicsTab(world: WorldState): void {
+    if (world.relics.length === 0) {
+      this.bodyEl.innerHTML = `
+        <div class="chron-empty">
+          No Named Relics forged or dropped yet.<br/>
+          Any weapon/armor forged to <strong>+7</strong> or any <strong>MVP Field Boss signature drop</strong> births a persistent Named Artifact with full generational lineage.
+        </div>
+      `;
+      return;
+    }
+
+    const list = document.createElement('div');
+    list.className = 'legend-cards';
+
+    for (const r of world.relics) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'legend-card relic-card';
+
+      let holderLabel = 'Unclaimed';
+      if (r.mountedLegendId) {
+        const leg = world.retiredLegends.find((l) => l.id === r.mountedLegendId);
+        holderLabel = leg ? `Enshrined on ${leg.handle}'s Memorial Statue` : 'Enshrined in Root Town';
+      } else if (r.consignedVendorId) {
+        const ven = world.getAgentById(r.consignedVendorId);
+        holderLabel = ven ? `Consigned at ${ven.handle}'s Vending Stall` : 'Consigned to Vending Lane';
+      } else if (r.currentOwnerHandle) {
+        holderLabel = `Wielded by ${r.currentOwnerHandle}`;
+      }
+
+      const historyItems = r.history
+        .slice(0, 5)
+        .map((line) => `<li>◆ ${escapeHtml(line)}</li>`)
+        .join('');
+
+      card.innerHTML = `
+        <div class="legend-name">◆ ${escapeHtml(r.title)} <span class="muted">(${r.plus > 0 ? `+${r.plus} ` : ''}${escapeHtml(r.itemName)})</span></div>
+        <div class="legend-meta">Creator: <strong>${escapeHtml(r.creatorHandle)}</strong> · ${escapeHtml(holderLabel)} · MVPs Slain: ${r.bossesSlain} · Trades: ${r.totalTrades}</div>
+        <ul class="relic-history-list">${historyItems}</ul>
+      `;
+
+      card.addEventListener('click', () => {
+        if (r.currentOwnerId && world.getAgentById(r.currentOwnerId)) {
+          this.setOpen(false);
+          this.actions.onFocusAgent(r.currentOwnerId);
+        } else if (r.consignedVendorId && world.getAgentById(r.consignedVendorId)) {
+          this.setOpen(false);
+          this.actions.onFocusAgent(r.consignedVendorId);
+        } else if (r.mountedLegendId) {
+          const leg = world.retiredLegends.find((l) => l.id === r.mountedLegendId);
+          if (leg) {
+            this.setOpen(false);
+            this.actions.onGlideToCoords(leg.tileX + 0.5, leg.tileY + 0.5, `Relic: ${r.title}`);
+          }
+        }
+      });
+
+      list.appendChild(card);
+    }
+
+    this.bodyEl.innerHTML = '';
+    this.bodyEl.appendChild(list);
+  }
+
   private renderOfflineTab(world: WorldState, currentTrack: TrackSpec | null): void {
     const digestsHtml =
       world.offlineHistory.length === 0
-        ? `<div class="chron-empty">No offline catch-up passes recorded yet. State auto-saves atomically (dual-slot gzip) every 60s; press <strong>Shift+O</strong> to run a simulated +6h catch-up test.</div>`
+        ? `<div class="chron-empty">No offline catch-up passes recorded yet. State auto-saves atomically (dual-slot gzip, Schema v2) every 60s; press <strong>Shift+O</strong> to run a simulated +6h catch-up test.</div>`
         : world.offlineHistory
             .slice(0, 5)
             .map(
@@ -322,18 +413,36 @@ export class ChronicleDrawer {
               .join('')}</ul>
           </div>`;
 
+    const bountiesHtml =
+      world.bounties.length === 0
+        ? ''
+        : `<div class="offline-card">
+            <div class="offline-card-head">
+              <span>ACTIVE OUTLAW BOUNTIES</span>
+              <span class="outlaw">${world.bounties.length} WANTED</span>
+            </div>
+            <ul>${world.bounties
+              .slice(0, 5)
+              .map(
+                (b) =>
+                  `<li>☠ <strong class="outlaw">${escapeHtml(b.rogueHandle)}</strong> — <span class="gold">${b.rewardGold}g</span> (${b.offenses} offense${b.offenses > 1 ? 's' : ''}) near (${Math.round(b.lastSeenX)}, ${Math.round(b.lastSeenY)})</li>`,
+              )
+              .join('')}</ul>
+          </div>`;
+
     this.bodyEl.innerHTML = `
       <div class="world-metrics-grid">
-        <div class="digest-stat"><span>WORLD SEED</span><strong>${world.seed}</strong></div>
+        <div class="digest-stat"><span>WORLD SEED · SCHEMA</span><strong>${world.seed} · v2${world.migratedFromV1 ? ' ✓' : ''}</strong></div>
         <div class="digest-stat"><span>POPULATION</span><strong>${world.agents.length} / 1,500</strong></div>
         <div class="digest-stat"><span>CHUNKS / LANDMARKS</span><strong>${world.chunks.getLoadedChunkCount()} / ${world.chunks.landmarks.length}</strong></div>
-        <div class="digest-stat"><span>OUTPOSTS</span><strong>${world.outposts.length}</strong></div>
-        <div class="digest-stat"><span>DESIRE / BIOME SHIFTS</span><strong>${world.desirePathUpgrades} / ${world.biomeEvolutionShifts}</strong></div>
+        <div class="digest-stat"><span>OUTPOSTS / BANNERS</span><strong>${world.outposts.length} / ${world.guildBanners.length}</strong></div>
+        <div class="digest-stat"><span>RELICS / BOUNTIES</span><strong class="gold">${world.relics.length} / ${world.bounties.length}</strong></div>
         <div class="digest-stat"><span>GOLD SUNK</span><strong class="gold">${world.totalGoldSunk.toLocaleString()}g</strong></div>
       </div>
       <div class="soundtrack-strip">
         ♪ SOUNDTRACK ENGINE: <strong>30 PROCEDURAL JRPG TRACKS</strong> · ACTIVE: <span class="cyan">${currentTrack ? `#${currentTrack.id} ${escapeHtml(currentTrack.title)} (${currentTrack.bpm} BPM)` : '—'}</span>
       </div>
+      ${bountiesHtml}
       ${mvpLogHtml}
       ${digestsHtml}
     `;

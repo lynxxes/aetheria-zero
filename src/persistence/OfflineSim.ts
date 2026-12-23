@@ -8,6 +8,10 @@ import {
   xpRequiredForLevel,
 } from '../sim/AgentFactory';
 import { advancePetCombatTick } from '../sim/EndgameSystem';
+import {
+  handleRelicSuccessionOnRetirement,
+  registerNamedRelic,
+} from '../sim/RelicSystem';
 import type { WorldState } from '../sim/WorldState';
 import { recordDesirePathStep } from '../world/DesirePaths';
 import {
@@ -142,6 +146,19 @@ export function runOfflineCatchUp(
                 highlights.push(`${a.handle} forged a +${a.gear.plus} ${a.gear.weapon}!`);
               }
             }
+            if (a.gear.plus === 7) {
+              const relic = registerNamedRelic(
+                world,
+                a,
+                'custom_weapon',
+                a.gear.weapon,
+                7,
+                `Forged to +7 offline by ${a.handle}`,
+              );
+              if (highlights.length < 6) {
+                highlights.push(`${a.handle} birthed Named Relic [${relic.title}]!`);
+              }
+            }
           } else if (a.gear.plus >= 4) {
             a.gear.plus = 0;
           }
@@ -241,18 +258,20 @@ export function runOfflineCatchUp(
       if (vet.level >= 99 && world.rng.chance(0.05)) {
         const slotX = 12 + (world.retiredLegends.length % 4) * 2;
         const slotY = 8;
-        world.retiredLegends.push({
+        const legend = {
           id: `legend-${world.retiredLegends.length + 1}`,
           handle: vet.handle,
           agentClass: vet.agentClass,
           guildTag: vet.guildTag,
           mvpKills: Math.max(1, vet.mvpKills),
           retiredAt: world.simTime,
-          form: vet.archetype === 'Merchant' ? 'shopkeeper' : 'statue',
+          form: (vet.archetype === 'Merchant' ? 'shopkeeper' : 'statue') as 'statue' | 'shopkeeper',
           tileX: slotX,
           tileY: slotY,
           epitaph: `Lv.99 ${vet.agentClass} · ${Math.max(1, vet.mvpKills)} MVP Kills`,
-        });
+        };
+        world.retiredLegends.push(legend);
+        handleRelicSuccessionOnRetirement(world, vet, legend);
         world.chunks.setTileDelta(slotX, slotY, TileType.PlazaAccent);
         world.agents.splice(i, 1);
         spawnFreshNovice(world, 8.5, 9.5);

@@ -8,6 +8,10 @@ import {
 } from '../types/economy';
 import { VENDING_LANE_TILES } from '../world/RootTownGen';
 import { deriveStats } from './AgentFactory';
+import {
+  registerNamedRelic,
+  transferConsignedRelicOnTrade,
+} from './RelicSystem';
 import type { WorldState } from './WorldState';
 
 export const TOWN_FORGE_SPOT = { x: 22.5, y: 8.5 };
@@ -214,6 +218,16 @@ export class EconomySystem {
           agent.x,
           agent.y,
           'forge',
+        );
+      }
+      if (agent.gear.plus === 7) {
+        registerNamedRelic(
+          world,
+          agent,
+          'custom_weapon',
+          agent.gear.weapon,
+          7,
+          `Forged to +7 at Mac Anu Town Forge by ${agent.handle}`,
         );
       }
     } else {
@@ -435,6 +449,9 @@ export class EconomySystem {
       } else {
         addItemToInventory(buyer, stall.itemId, 1, stall.plus);
       }
+
+      // Transfer consigned Named Relic if this stall was holding one
+      transferConsignedRelicOnTrade(world, vendor, buyer, stall.itemId);
 
       // Market ledger records demand consumption -> drives price up
       world.market.recordSupplyDelta(stall.itemId, -1, true);

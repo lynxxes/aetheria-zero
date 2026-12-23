@@ -13,6 +13,9 @@ const CATEGORY_BADGE: Record<ServerEventCategory, { label: string; color: string
   legacy: { label: 'LEGEND', color: '#fff08a' },
   pioneer: { label: 'POST', color: '#7cc968' },
   social: { label: 'TOWN', color: '#7cc968' },
+  relic: { label: 'RELIC', color: '#f5c242' },
+  skirmish: { label: 'GUILD', color: '#ff6b7a' },
+  bounty: { label: 'BOUNTY', color: '#ff3b30' },
 };
 
 /**
